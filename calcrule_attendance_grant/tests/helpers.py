@@ -25,7 +25,7 @@ from project_social_protection.tests.test_helpers import create_project
 from calcrule_attendance_grant.attendance import TRAINING_PROJECT_TYPE
 from calcrule_attendance_grant.parameters import GrantParameters
 from calcrule_attendance_grant.programme import ProgrammeSettings
-from calcrule_attendance_grant.protected_fields import applying_plan_decision
+from grant_management.protected_fields import applying_plan_decision
 
 
 def create_programme(user, code, json_ext=None, plan_type='INDIVIDUAL'):

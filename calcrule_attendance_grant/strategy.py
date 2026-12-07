@@ -6,10 +6,11 @@ from django.db import transaction
 from core.models import User
 from invoice.models import Bill
 from invoice.services import BillService
-from payroll.models import BenefitAttachment, BenefitConsumptionStatus
 from payroll.services import BenefitConsumptionService, PayrollService
 
-from calcrule_attendance_grant.approval import plan_approval_shortfall
+from grant_management.payment_state import tranche_benefits, tranche_one_benefits, tranche_one_shortfall
+from grant_management.plan_approval import plan_approval_shortfall
+
 from calcrule_attendance_grant.attendance import GROUP_BENEFIT_PLAN, evaluate_attendance
 from calcrule_attendance_grant.beneficiaries import select_payees
 from calcrule_attendance_grant.exceptions import AttendanceGrantConfigurationError
@@ -32,7 +33,7 @@ from calcrule_attendance_grant.grants import (
     resolve_grant,
 )
 from calcrule_attendance_grant.parameters import GRANT_SOURCE_PAYMENT_PLAN, GrantParameters
-from calcrule_attendance_grant.tranche_two import tranche_one_shortfall, utilization_shortfall
+from calcrule_attendance_grant.tranche_two import utilization_shortfall
 
 logger = logging.getLogger(__name__)
 
@@ -402,39 +403,6 @@ class AttendanceGrantStrategy:
         benefit_service.create_or_update_benefit_attachment(Bill.objects.filter(id=bill.id), benefit_id)
         if payroll is not None:
             PayrollService(user=user).attach_benefit_to_payroll(payroll.id, benefit_id)
-
-
-def tranche_one_benefits(benefit_plan_id, beneficiary_ids=None):
-    """tranche_benefits for tranche one."""
-    return tranche_benefits(benefit_plan_id, 1, beneficiary_ids)
-
-
-def tranche_benefits(benefit_plan_id, tranche, beneficiary_ids=None):
-    """{beneficiary ID (Bill subject): [recorded tranche]} for the programme's attendance-grant
-    benefits of ``tranche`` that were not rejected or deleted, optionally only for
-    ``beneficiary_ids``. Each record is the benefit's ``attendance_grant`` block with its
-    status as ``_status``.
-
-    Each benefit records its own part and tranche, so they are found under any payment
-    plan of the programme, including a deleted or changed one.
-    """
-    attachments = BenefitAttachment.objects.filter(
-        is_deleted=False,
-        benefit__is_deleted=False,
-        benefit__payrollbenefitconsumption__is_deleted=False,
-        benefit__payrollbenefitconsumption__payroll__is_deleted=False,
-        benefit__payrollbenefitconsumption__payroll__payment_plan__benefit_plan_id=benefit_plan_id,
-        benefit__json_ext__attendance_grant__tranche=tranche,
-    ).exclude(benefit__status=BenefitConsumptionStatus.REJECTED)
-    if beneficiary_ids is not None:
-        attachments = attachments.filter(bill__subject_id__in=[str(beneficiary_id) for beneficiary_id in beneficiary_ids])
-    records = {}
-    for subject_id, json_ext, status in attachments.values_list(
-            "bill__subject_id", "benefit__json_ext", "benefit__status").distinct():
-        record = (json_ext or {}).get("attendance_grant")
-        if isinstance(record, dict):
-            records.setdefault(str(subject_id), []).append({**record, "_status": status})
-    return records
 
 
 def _attendance_grant_plans(payment_plan):

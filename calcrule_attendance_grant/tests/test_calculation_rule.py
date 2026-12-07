@@ -31,8 +31,8 @@ from calcrule_attendance_grant.tests.helpers import (
     create_participant,
     create_training,
 )
-from calcrule_attendance_grant.tests.test_protected_fields import user_with
-from calcrule_attendance_grant.utilisation import record_utilisation
+from grant_management.tests.test_protected_fields import user_with
+from grant_management.utilisation import record_utilisation
 
 STRATEGY_LOGGER = "calcrule_attendance_grant.strategy"
 

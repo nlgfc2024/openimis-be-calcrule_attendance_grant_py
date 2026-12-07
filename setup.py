@@ -29,6 +29,7 @@ setup(
         'openimis-be-social_protection',
         'openimis-be-project_social_protection',
         'openimis-be-payroll',
+        'openimis-be-grant_management',
     ],
     classifiers=[
         'Environment :: Web Environment',

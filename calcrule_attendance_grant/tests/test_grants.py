@@ -2,7 +2,6 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 
-from calcrule_attendance_grant.approval import plan_approval_shortfall
 from calcrule_attendance_grant.grants import (
     GRANT_COMPONENT_CASH,
     GRANT_COMPONENT_IN_KIND,
@@ -23,28 +22,6 @@ def resolve(json_ext, allowed=RMEP, plan_amount=None, percentage="70", tranche=1
         tranche_percentage=Decimal(percentage),
         tranche=tranche,
     )
-
-
-class PlanApprovalTest(SimpleTestCase):
-    def test_a_plan_approved_through_a_plan_approval_passes(self):
-        self.assertIsNone(plan_approval_shortfall(
-            {"business_plan_status": "APPROVED", "plan_approved_on": "2026-11-01", "plan_approved_by_id": "u1"}))
-
-    def test_other_statuses_and_missing_approval_details_fail_with_a_reason(self):
-        cases = {
-            "business plan not approved (no business_plan_status)": {},
-            "business plan not approved (business_plan_status is 'PENDING')": {
-                "business_plan_status": "PENDING", "plan_approved_on": "2026-11-01"},
-            "business plan approved without plan_approved_on": {
-                "business_plan_status": "APPROVED", "plan_approved_on": " ", "plan_approved_by_id": "u1"},
-            # Marked approved outside a plan approval, so nobody is recorded as approver.
-            "business plan approved without plan_approved_by_id": {
-                "business_plan_status": "APPROVED", "plan_approved_on": "2026-11-01"},
-        }
-        for reason, json_ext in cases.items():
-            with self.subTest(reason=reason):
-                self.assertEqual(plan_approval_shortfall(json_ext), reason)
-        self.assertIsNotNone(plan_approval_shortfall(None))
 
 
 class GrantTypesTest(SimpleTestCase):
