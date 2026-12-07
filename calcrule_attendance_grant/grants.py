@@ -1,7 +1,8 @@
 """Grant types, the grant amount A, and how a tranche splits into cash and in-kind.
 
 A participant's grant is one or more of CASH, EQUIPMENT and SERVICE, limited to the
-programme's ``allowed_grant_types``. A is the whole approved grant, including the
+programme's ``allowed_grant_types``; grant management (``grant_management``) records
+and approves it, and owns these names. A is the whole approved grant, including the
 equivalent value of any equipment or service. A tranche pays the share
 
     S = A x tranche_percentage   when the grant includes cash
@@ -20,25 +21,22 @@ import math
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-CASH = "CASH"
-EQUIPMENT = "EQUIPMENT"
-SERVICE = "SERVICE"
-GRANT_TYPES = (CASH, EQUIPMENT, SERVICE)
-IN_KIND_TYPES = (EQUIPMENT, SERVICE)
-
-GRANT_COMPONENT_CASH = "cash"
-GRANT_COMPONENT_IN_KIND = "in_kind"
-GRANT_COMPONENTS = (GRANT_COMPONENT_CASH, GRANT_COMPONENT_IN_KIND)
-
-GRANT_TYPES_KEY = "grant_types"
-APPROVED_GRANT_AMOUNT_KEY = "approved_grant_amount"
+from grant_management.constants import (  # noqa: F401 (the rule's grant vocabulary)
+    APPROVED_GRANT_AMOUNT_KEY,
+    CASH,
+    EQUIPMENT,
+    GRANT_COMPONENT_CASH,
+    GRANT_COMPONENT_IN_KIND,
+    GRANT_COMPONENTS,
+    GRANT_TYPES,
+    GRANT_TYPES_KEY,
+    IN_KIND_TYPES,
+    SERVICE,
+    tranche_amount_key,
+)
 
 CENT = Decimal("0.01")
 FULL_SHARE = Decimal("100")
-
-
-def tranche_amount_key(tranche, grant_type):
-    return "tranche_%s_%s_amount" % (tranche, grant_type.lower())
 
 
 def to_cents(value):
