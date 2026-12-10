@@ -5,6 +5,7 @@ from core.abs_calculation_rule import AbsStrategy
 from calcrule_attendance_grant.config import (
     CLASS_RULE_PARAM_VALIDATION,
     DESCRIPTION_ATTENDANCE_GRANT_CALCULATION,
+    class_rule_param_validation,
     FROM_TO,
 )
 from calcrule_attendance_grant.strategy import AttendanceGrantStrategy
@@ -24,6 +25,11 @@ class AttendanceGrantCalculationRule(AbsStrategy):
     sub_type = "benefit_plan"
     supports_advanced_criteria = False
     CLASS_NAME_CHECK = ['PaymentPlan']
+
+    @classmethod
+    def refresh_parameters(cls, programmes):
+        """Rebuild the Payment Plan form's inputs from the programme settings."""
+        cls.impacted_class_parameter = class_rule_param_validation(programmes)
 
     @classmethod
     def run_calculation_rules(cls, sender, instance, user, context, **kwargs):

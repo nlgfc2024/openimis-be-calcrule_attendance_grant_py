@@ -52,7 +52,6 @@ class AttendanceGrantStrategy:
     def calculate(cls, calculation, payment_plan, **kwargs):
         params = GrantParameters.from_payment_plan(payment_plan)
         cls._check_household_payee(payment_plan)
-        cls._check_tranche_percentage(payment_plan, params)
         with transaction.atomic():
             # One run at a time per programme, so two payrolls never both see a
             # participant as unpaid. The lock holds until the payroll is saved.
@@ -168,7 +167,6 @@ class AttendanceGrantStrategy:
         ids = [payee.beneficiary.id for payee in payees]
         first = tranche_benefits(payment_plan.benefit_plan_id, 1, ids)
         second = tranche_benefits(payment_plan.benefit_plan_id, 2, ids)
-        cls._check_tranche_two_percentage(payment_plan, params, first)
 
         paid = 0
         for payee in payees:
@@ -275,50 +273,6 @@ class AttendanceGrantStrategy:
         }
 
     @staticmethod
-    def _check_tranche_percentage(payment_plan, params):
-        """A tranche's cash and in-kind plans must use the same tranche percentage, or
-        their parts would not add up to one share. Tranche two has only cash plans,
-        each checked against tranche one instead (_check_tranche_two_percentage)."""
-        if params.tranche == 2:
-            return
-        others = [
-            plan for plan in _attendance_grant_plans(payment_plan)
-            if plan.id != payment_plan.id and GrantParameters.tranche_of(_plan_rule(plan)) == params.tranche
-            and _plan_tranche_percentage(plan) != params.tranche_percentage
-        ]
-        if others:
-            raise AttendanceGrantConfigurationError(
-                "Payment plan %s cannot be calculated with the attendance-grant rule: its tranche_percentage "
-                "(%s) differs from the programme's other attendance-grant plans for the same tranche: %s. "
-                "A tranche's cash and in-kind plans must use the same percentage."
-                % (payment_plan.code, f"{params.tranche_percentage.normalize():f}", ", ".join(
-                    "%s (%s)" % (plan.code, _format(_plan_tranche_percentage(plan))) for plan in others))
-            )
-
-    @staticmethod
-    def _check_tranche_two_percentage(payment_plan, params, first):
-        """A tranche-two plan that sets its percentage must make 100 with the percentage
-        tranche one recorded for its beneficiaries, or the tranches would not add up to
-        the grant. Grants without cash were paid in full at tranche one and are left out."""
-        if params.tranche_percentage is None:
-            return
-        recorded = sorted({
-            grant.percentage for grant in (grant_from_record(records[0]) for records in first.values() if records)
-            if CASH in grant.grant_types
-        })
-        wrong = [percentage for percentage in recorded if percentage + params.tranche_percentage != FULL_SHARE]
-        if not wrong:
-            return
-        fix = "Leave tranche_percentage blank to pay the rest of each grant"
-        if len(recorded) == 1:
-            fix += ", or set it to %s" % _format(FULL_SHARE - recorded[0])
-        raise AttendanceGrantConfigurationError(
-            "Payment plan %s cannot be calculated with the attendance-grant rule: its tranche_percentage (%s) "
-            "and the tranche-one percentage recorded for its beneficiaries (%s) do not add up to 100. %s."
-            % (payment_plan.code, _format(params.tranche_percentage), ", ".join(map(_format, wrong)), fix)
-        )
-
-    @staticmethod
     def _check_household_payee(payment_plan):
         """A household programme pays its primary worker, so the payroll must make
         household benefits payable to the primary worker too."""
@@ -405,27 +359,9 @@ class AttendanceGrantStrategy:
             PayrollService(user=user).attach_benefit_to_payroll(payroll.id, benefit_id)
 
 
-def _attendance_grant_plans(payment_plan):
-    """The live attendance-grant PaymentPlans of the plan's programme, the plan included."""
-    from contribution_plan.models import PaymentPlan
-
-    return list(PaymentPlan.objects.filter(
-        benefit_plan_id=payment_plan.benefit_plan_id, calculation=payment_plan.calculation, is_deleted=False,
-    ))
-
-
 def _plan_rule(payment_plan):
     rule = payment_plan.json_ext.get("calculation_rule") if isinstance(payment_plan.json_ext, dict) else None
     return rule if isinstance(rule, dict) else {}
-
-
-def _plan_tranche_percentage(payment_plan):
-    """The plan's tranche percentage as the rule reads it; an invalid one counts as unset."""
-    return GrantParameters.tranche_percentage_of(_plan_rule(payment_plan))
-
-
-def _format(value):
-    return f"{value.normalize():f}" if hasattr(value, "normalize") else str(value)
 
 
 def _plan_component(payment_plan):

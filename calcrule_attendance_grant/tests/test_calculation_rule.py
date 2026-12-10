@@ -22,8 +22,10 @@ from payroll.models import (
 from social_protection.apps import SocialProtectionConfig
 from social_protection.models import Beneficiary, BenefitPlan
 
+from calcrule_attendance_grant.apps import CalcruleAttendanceGrantConfig
 from calcrule_attendance_grant.calculation_rule import AttendanceGrantCalculationRule
 from calcrule_attendance_grant.exceptions import AttendanceGrantConfigurationError
+from calcrule_attendance_grant.programme_config import ProgrammeGrantSettings
 from calcrule_attendance_grant.tests.helpers import (
     attend,
     create_programme,
@@ -56,6 +58,18 @@ APPROVED = {"business_plan_status": "APPROVED", "plan_approved_on": "2026-10-01"
 
 class AttendanceGrantRunMixin:
     """Payroll plumbing shared by the rule tests. Each module has 5 topics."""
+    # The programme's settings in the module configuration.
+    grant_amount_source = "beneficiary_json"
+
+    def setUp(self):
+        super().setUp()
+        self.use_programme_settings()
+
+    def use_programme_settings(self, **overrides):
+        settings = ProgrammeGrantSettings(**{"grant_amount_source": self.grant_amount_source, **overrides})
+        patcher = patch.dict(CalcruleAttendanceGrantConfig.programmes, {self.benefit_plan.code: settings})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @classmethod
     def set_up_programme(cls, code, allowed_grant_types, plan_type='INDIVIDUAL'):
@@ -114,7 +128,8 @@ class AttendanceGrantRunMixin:
 
 
 class UpgCashGrantTest(AttendanceGrantRunMixin, TestCase):
-    default_rule = {"grant_component": "cash", "grant_amount_source": "payment_plan", "grant_amount": "1000"}
+    grant_amount_source = "payment_plan"
+    default_rule = {"grant_component": "cash", "grant_amount": "1000"}
 
     @classmethod
     def setUpTestData(cls):
@@ -190,10 +205,38 @@ class UpgCashGrantTest(AttendanceGrantRunMixin, TestCase):
     def test_the_rule_declares_its_payment_plan_parameters(self):
         parameters = AttendanceGrantCalculationRule.get_parameters(None, "PaymentPlan", self.payment_plan())
         self.assertEqual([parameter["name"] for parameter in parameters], [
-            "tranche", "grant_component", "grant_amount_source", "grant_amount", "tranche_percentage",
-            "minimum_attendance_percentage", "utilization_measure", "minimum_utilization_percentage",
+            "tranche", "grant_component", "grant_amount", "tranche_percentage",
         ])
         self.assertEqual([option["value"] for option in parameters[1]["optionSet"]], ["null", "cash", "in_kind"])
+
+    def test_the_declared_parameters_follow_the_configured_programmes(self):
+        self.addCleanup(AttendanceGrantCalculationRule.refresh_parameters, CalcruleAttendanceGrantConfig.programmes)
+        AttendanceGrantCalculationRule.refresh_parameters({self.benefit_plan.code: ProgrammeGrantSettings(
+            grant_amount_source="payment_plan", tranche_one_percentage=Decimal("60"))})
+        parameters = {parameter["name"]: parameter for parameter in AttendanceGrantCalculationRule.get_parameters(
+            None, "PaymentPlan", self.payment_plan())}
+        self.assertIn('OBJECT.benefitPlan.code="AGUPG"', parameters["grant_amount"]["relevance"])
+        self.assertIn('OBJECT.benefitPlan.code="AGUPG", 60', parameters["tranche_percentage"]["default"])
+
+    def test_a_programme_missing_from_the_configuration_cannot_be_paid(self):
+        with patch.dict(CalcruleAttendanceGrantConfig.programmes, {}, clear=True):
+            with self.assertRaisesMessage(AttendanceGrantConfigurationError,
+                                          "programme AGUPG has no settings under 'programmes'"):
+                self.run_payroll(self.payment_plan())
+
+    def test_the_tranche_share_follows_the_programme_setting(self):
+        self.use_programme_settings(tranche_one_percentage=Decimal("60"))
+        self.assertEqual(self.benefits(self.run_payroll(self.payment_plan())).get().amount, Decimal("600.00"))
+
+    def test_each_module_needs_its_own_minimum(self):
+        self.module_2.minimum_attendance_percentage = Decimal("100")
+        self.module_2.save(user=self.user)
+        nearly = self.participant('Nearly', topics=9)
+        with self.assertLogs(STRATEGY_LOGGER, level="INFO") as logs:
+            payroll = self.run_payroll(self.payment_plan())
+        self.assertEqual(self.benefits(payroll).get().individual_id, self.graduate.individual_id)
+        self.assertIn(f"beneficiary {nearly.id} (individual {nearly.individual_id}) not paid: "
+                      "module 'AGUPG module 2': attended 4 of 5 topics (80.0%), below 100%", "\n".join(logs.output))
 
     def test_the_payroll_selection_narrows_who_is_paid(self):
         payroll = self.run_payroll(
@@ -226,7 +269,7 @@ class UpgCashGrantTest(AttendanceGrantRunMixin, TestCase):
 
 
 class RmepCashAndInKindGrantTest(AttendanceGrantRunMixin, TestCase):
-    default_rule = {"grant_component": "cash", "grant_amount_source": "beneficiary_json"}
+    default_rule = {"grant_component": "cash"}
 
     @classmethod
     def setUpTestData(cls):
@@ -281,19 +324,14 @@ class RmepCashAndInKindGrantTest(AttendanceGrantRunMixin, TestCase):
         self.assertEqual(in_kind.amount, Decimal("500.00"))
         self.assertIn("the grant details changed after the cash part of this tranche was paid", "\n".join(logs.output))
 
-    def test_a_tranches_plans_must_use_the_same_tranche_percentage(self):
-        cash = self.payment_plan(tranche_percentage="70")
-        in_kind = self.payment_plan(grant_component="in_kind", tranche_percentage="60")
-        for plan in (cash, in_kind):
-            with self.subTest(plan=plan.code):
-                with self.assertRaisesMessage(AttendanceGrantConfigurationError,
-                                              "A tranche's cash and in-kind plans must use the same percentage"):
-                    self.run_payroll(plan)
-        self.assertFalse(BenefitConsumption.objects.filter(individual=self.mixed.individual).exists())
-
-    def test_the_same_percentage_written_differently_matches(self):
-        self.payment_plan(grant_component="in_kind", tranche_percentage=70)
-        self.assertEqual(self.benefits(self.run_payroll(self.payment_plan(tranche_percentage="70.0"))).count(), 1)
+    def test_the_second_part_keeps_the_tranche_share_after_the_setting_changes(self):
+        cash = self.benefits(self.run_payroll(self.payment_plan())).get()
+        self.use_programme_settings(tranche_one_percentage=Decimal("60"))
+        with self.assertLogs(STRATEGY_LOGGER, level="WARNING"):
+            payroll = self.run_payroll(self.payment_plan(grant_component="in_kind"))
+        in_kind = self.benefits(payroll).get(individual_id=self.mixed.individual_id)
+        self.assertEqual(cash.amount + in_kind.amount, Decimal("700.00"))
+        self.assertEqual(in_kind.json_ext["attendance_grant"]["tranche_percentage"], 70.0)
 
     def test_invalid_amounts_or_make_up_exclude_the_beneficiary(self):
         cases = {
@@ -322,7 +360,7 @@ class RmepCashAndInKindGrantTest(AttendanceGrantRunMixin, TestCase):
 
 class TrancheTwoTest(AttendanceGrantRunMixin, TestCase):
     """Tranche two pays the rest of a grant with cash once tranche one is reconciled."""
-    default_rule = {"grant_component": "cash", "grant_amount_source": "beneficiary_json"}
+    default_rule = {"grant_component": "cash"}
     ASSESSED = {"utilization_assessed_on": "2026-12-01", "utilization_assessed_by": "Officer"}
 
     @classmethod
@@ -346,7 +384,7 @@ class TrancheTwoTest(AttendanceGrantRunMixin, TestCase):
             json_ext={**Beneficiary.objects.get(id=beneficiary.id).json_ext, **values})
 
     def tranche_two(self, **rule):
-        return self.payment_plan(**{"tranche": "2", "utilization_measure": "percentage", **rule})
+        return self.payment_plan(**{"tranche": "2", **rule})
 
     def run_tranche_two(self, **rule):
         with self.assertLogs(STRATEGY_LOGGER, level="INFO") as logs:
@@ -375,24 +413,22 @@ class TrancheTwoTest(AttendanceGrantRunMixin, TestCase):
         second = self.benefits(payroll).get(individual=odd.individual)
         self.assertEqual((first.amount, second.amount), (Decimal("70.04"), Decimal("30.01")))
 
-    def test_tranche_two_pays_the_rest_after_another_tranche_one_percentage(self):
-        self.pay_tranche_one(tranche_percentage="60")
+    def test_tranche_two_pays_the_rest_of_what_tranche_one_recorded(self):
+        self.use_programme_settings(tranche_one_percentage=Decimal("60"))
+        self.pay_tranche_one()
+        # A later change of the setting does not change what tranche two pays.
+        self.use_programme_settings(tranche_one_percentage=Decimal("75"))
         self.assess(self.mixed, utilization_percentage=80, **self.ASSESSED)
         payroll, _ = self.run_tranche_two()
         benefit = self.benefits(payroll).get()
         self.assertEqual(benefit.amount, Decimal("400.00"))
         self.assertEqual(benefit.json_ext["attendance_grant"]["tranche_percentage"], 40.0)
 
-    def test_a_set_tranche_two_percentage_must_make_100_with_tranche_one(self):
-        self.pay_tranche_one(tranche_percentage="60")
+    def test_a_percentage_an_older_form_stored_on_a_tranche_two_plan_is_ignored(self):
+        self.pay_tranche_one()
         self.assess(self.mixed, utilization_percentage=80, **self.ASSESSED)
-        with self.assertRaisesMessage(
-                AttendanceGrantConfigurationError,
-                "its tranche_percentage (30) and the tranche-one percentage recorded for its beneficiaries (60) "
-                "do not add up to 100. Leave tranche_percentage blank to pay the rest of each grant, or set it to 40."):
-            self.run_payroll(self.tranche_two(tranche_percentage="30"))
-        payroll, _ = self.run_tranche_two(tranche_percentage="40")
-        self.assertEqual(self.benefits(payroll).get().amount, Decimal("400.00"))
+        payroll, _ = self.run_tranche_two(tranche_percentage="50")
+        self.assertEqual(self.benefits(payroll).get().amount, Decimal("300.00"))
 
     def test_tranche_one_must_be_reconciled_in_every_part(self):
         for reconciled_part in ("CASH", "EQUIPMENT"):
@@ -460,12 +496,13 @@ class TrancheTwoTest(AttendanceGrantRunMixin, TestCase):
 
     def test_a_yes_no_programme_needs_a_confirmed_use(self):
         self.pay_tranche_one()
+        self.use_programme_settings(utilization_measure="yes_no")
         self.assess(self.mixed, utilization_confirmed="NO", **self.ASSESSED)
-        payroll, output = self.run_tranche_two(utilization_measure="yes_no")
+        payroll, output = self.run_tranche_two()
         self.assertFalse(self.benefits(payroll).exists())
         self.assertIn("utilization not confirmed (utilization_confirmed is 'NO')", output)
         self.assess(self.mixed, utilization_confirmed="YES")
-        payroll, _ = self.run_tranche_two(utilization_measure="yes_no")
+        payroll, _ = self.run_tranche_two()
         self.assertEqual(self.benefits(payroll).get().amount, Decimal("300.00"))
 
     def test_tranche_two_is_paid_once_from_the_grant_recorded_with_tranche_one(self):
