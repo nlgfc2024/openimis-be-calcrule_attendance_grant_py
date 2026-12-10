@@ -20,7 +20,9 @@ calcrule_attendance_grant
   resolver of a verified household's primary worker), and `openimis-be-social_protection`
 - `openimis-be-project_social_protection`, with training support: `Project.project_type`
   (trainings are projects of type `TRAINING`), training topic sheets (`ProjectTopic`)
-  and the per-module completion helper `training_topics.training_module_completion`
+  and the per-module completion helper `training_topics.training_module_completion`,
+  which returns each module's `minimum_attendance_percentage` (modules without one
+  count with 80)
 - `openimis-be-calcrule_social_protection` (its Bill and benefit converters are reused)
 - `openimis-be-grant_management` (grant vocabulary, plan approval, payment state)
 
@@ -54,7 +56,10 @@ beneficiary when all of the following hold:
 
    completion = ticked topics of the module / topics of the module x 100
 
-   must reach `minimum_attendance_percentage`. Each module is evaluated on its own.
+   must reach the module's own minimum, its `minimum_attendance_percentage` on the
+   training module form (default 80). For a programme with a
+   `training_disqualification_percentage` (UMEP: 90), a lower module minimum is raised
+   to that percentage. Each module is evaluated on its own.
    If the beneficiary has several trainings of the programme, each module's best
    result counts; completion is read for the whole payroll at once with the project
    module's `training_module_completion_for` when it is available. Training status
@@ -88,11 +93,14 @@ records none. The grant amount A is:
 | RMEP | `beneficiary_json` | The beneficiary's approved grant, `json_ext.approved_grant_amount`. |
 | UMEP | `beneficiary_json` | The beneficiary's programme contribution, `json_ext.approved_grant_amount`. |
 
-The tranche share S is `A x tranche_percentage` when the grant includes `CASH`, and
+The tranche share S is `A x tranche_one_percentage` (a programme setting) when the
+grant includes `CASH`, and
 `A x 100%` otherwise. The beneficiary records the in-kind amounts the tranche
 delivers, `tranche_1_equipment_amount` and `tranche_1_service_amount`, for its grant
-types. The cash part is the rest of S, so a different `tranche_percentage` on the
-PaymentPlan changes only the cash; in-kind amounts above S exclude the beneficiary.
+types. The cash part is the rest of S, so a different `tranche_one_percentage`
+changes only the cash; in-kind amounts above S exclude the beneficiary. When one part
+of a tranche is already paid, the other part is paid from the share recorded then,
+so the parts always add up even if the setting changed in between.
 A recorded `tranche_1_cash_amount` is used as given, and then the amounts must add
 up to S. A cash-only grant records nothing. A grant without cash has no cash part,
 so its in-kind amounts must add up to A. Tranche two is always cash (see Tranche two).
@@ -114,10 +122,10 @@ plan of the programme, and pays the beneficiary when all of the following hold:
    keeps the beneficiary waiting.
 2. **The grant includes cash.** A grant without cash was given in full at tranche
    one, so the beneficiary is skipped.
-3. **The utilization assessment meets the plan.** `utilization_assessed_on` is set,
-   and `utilization_percentage` is at least `minimum_utilization_percentage` (a value
-   exactly at the minimum is eligible) for the `percentage` measure, or
-   `utilization_confirmed` is `YES` for `yes_no`.
+3. **The utilization assessment meets the programme's settings.**
+   `utilization_assessed_on` is set, and `utilization_percentage` is at least
+   `minimum_utilization_percentage` (a value exactly at the minimum is eligible) for
+   the `percentage` measure, or `utilization_confirmed` is `YES` for `yes_no`.
 4. **No earlier tranche-two benefit**, other than a rejected or deleted one.
 
 Attendance, plan approval and grant types are not checked again. The share is the
@@ -125,10 +133,8 @@ rest of the grant: A minus the tranche-one share, with A, that share and the gra
 types recorded on the tranche-one benefit, not the beneficiary's current values; a
 difference is logged. The two tranches therefore add up to A to the cent, and the
 benefit records `100 - ` the tranche-one percentage as its `tranche_percentage`. A
-tranche-two plan that sets `tranche_percentage` must make 100 with the percentage
-tranche one recorded for its beneficiaries, or the run stops with a configuration
-error naming both. The benefit
-records `tranche` 2 in its `attendance_grant` block.
+change of `tranche_one_percentage` after tranche one does not change what tranche two
+pays. The benefit records `tranche` 2 in its `attendance_grant` block.
 
 ### What is recorded
 
@@ -154,7 +160,8 @@ reconciliation file: the in-kind amounts for the PIU team on an `in_kind` plan.
 
 - **Plan configuration errors stop the run.** The payroll is not created and the
   error lists every problem, for example a missing `grant_component`, a missing
-  `grant_amount`, or a programme without `allowed_grant_types`.
+  `grant_amount`, a programme without `allowed_grant_types`, or a programme code with
+  no settings in the module configuration.
 - **Beneficiary problems exclude only that beneficiary.** Each is logged with the
   beneficiary and participant IDs and the reason, for example
   `module 'Business skills': attended 3 of 5 topics (60.0%), below 80%`. Nobody is
@@ -172,26 +179,61 @@ completeness.
 
 ## Settings
 
-PaymentPlan parameters, entered on the Payment Plan form and stored under
-`PaymentPlan.json_ext.calculation_rule`. Values may be numbers or text; the form's
-empty choice (`null`) counts as not set.
+### PaymentPlan parameters
+
+Entered on the Payment Plan form and stored under `PaymentPlan.json_ext.calculation_rule`.
+Values may be numbers or text; the form's empty choice (`null`) counts as not set.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `tranche` | `1` | `1` or `2`: the tranche this plan pays. |
 | `grant_component` | required | `cash` or `in_kind`: the part of each tranche this plan pays. Tranche two is `cash` only. |
-| `grant_amount_source` | required | `payment_plan` or `beneficiary_json`. |
-| `grant_amount` | required for `payment_plan` | Programme-wide grant amount. |
-| `tranche_percentage` | `70` for tranche one; blank for tranche two pays the rest of each grant | Tranche one's share of A for grants that include cash. Tranche one's cash and in-kind plans must use the same value: a plan whose value differs from another tranche-one attendance-grant plan of the programme stops with a configuration error. A tranche-two plan may leave it blank; a value it sets must make 100 with the recorded tranche-one percentage (see Tranche two). |
-| `minimum_attendance_percentage` | `80`; required, and at least `training_disqualification_percentage`, for a programme that sets it (UMEP: 90) | Completion each module needs. |
+| `grant_amount` | required for tranche one of a `payment_plan` programme | Programme-wide grant amount (UPG). The form shows it only then. |
 
-| `utilization_measure` | required for tranche two | `percentage` (UPG, RMEP) or `yes_no` (UMEP): how the beneficiary's utilization assessment releases tranche two. |
-| `minimum_utilization_percentage` | `80` | The share of tranche one that must have been used for its purpose, for the `percentage` measure. |
+The form also shows the plan's tranche percentage, read-only and not stored: the
+programme's `tranche_one_percentage` for tranche one and the rest for tranche two.
+The form's formulas use the calculation frontend's `PARAMS.<name>` variables and its
+`computed` input type, so the frontend must use the calculation module that supports
+them. Keys older forms stored on a plan (`grant_amount_source`, `tranche_percentage`,
+`minimum_attendance_percentage`, `utilization_measure`,
+`minimum_utilization_percentage`) are ignored.
 
-`grant_amount_source` and `grant_amount` apply to tranche one only: tranche two pays
-against the grant recorded with tranche one.
+### Module configuration
 
-Programme settings, on `BenefitPlan.json_ext`:
+`ModuleConfiguration` `calcrule_attendance_grant` (layer `be`) holds the settings of
+each programme under `programmes`, keyed by the programme (BenefitPlan) code. A plan of
+a programme without settings stops with a configuration error. A configured
+`programmes` replaces the default one as a whole, so list every programme; an invalid
+configuration is refused when saved, and at start-up the defaults are used instead.
+
+| Setting | Meaning |
+|---|---|
+| `grant_amount_source` | `payment_plan`: tranche one pays the plan's `grant_amount` (UPG). `beneficiary_json`: each beneficiary's `approved_grant_amount` (RMEP, UMEP). |
+| `tranche_one_percentage` | Tranche one's share of a grant that includes cash, above 0 and below 100. Tranche two pays the rest. |
+| `utilization_measure` | `percentage` (UPG, RMEP) or `yes_no` (UMEP): how the utilization assessment releases tranche two. |
+| `minimum_utilization_percentage` | Optional, default 80: the utilization the `percentage` measure needs. |
+
+The default:
+
+```json
+{
+  "programmes": {
+    "UPG": {"grant_amount_source": "payment_plan", "tranche_one_percentage": 70,
+            "utilization_measure": "percentage", "minimum_utilization_percentage": 80},
+    "RMEP": {"grant_amount_source": "beneficiary_json", "tranche_one_percentage": 70,
+             "utilization_measure": "percentage", "minimum_utilization_percentage": 80},
+    "UMEP": {"grant_amount_source": "beneficiary_json", "tranche_one_percentage": 70,
+             "utilization_measure": "yes_no"}
+  }
+}
+```
+
+An instance whose programme has another code (for example a deployed UMEP code) must
+configure it under that code.
+
+### Programme settings
+
+On `BenefitPlan.json_ext`, edited on the programme form:
 
 | Key | Meaning |
 |---|---|
