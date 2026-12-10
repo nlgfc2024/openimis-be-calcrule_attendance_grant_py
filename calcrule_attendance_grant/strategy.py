@@ -76,8 +76,8 @@ class AttendanceGrantStrategy:
 
         attendance = evaluate_attendance(
             [payee.beneficiary.id for payee in payees], payment_plan.benefit_plan,
-            params.minimum_attendance_percentage,
             params.programme.counts_completed_trainings_only,
+            params.programme.training_disqualification_percentage,
         )
         paid_parts = cls._tranche_one_benefits(payment_plan)
         already_paid = {beneficiary_id for beneficiary_id, records in paid_parts.items()
