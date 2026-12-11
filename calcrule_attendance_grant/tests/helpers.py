@@ -138,7 +138,6 @@ def grant_parameters(**overrides):
         grant_amount_source="payment_plan",
         grant_amount=Decimal("1000"),
         tranche_percentage=Decimal("70"),
-        minimum_attendance_percentage=Decimal("80"),
         programme=ProgrammeSettings(),
     )
     values.update(overrides)

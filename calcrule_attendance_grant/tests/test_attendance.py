@@ -31,10 +31,14 @@ class EvaluateAttendanceTest(TestCase):
     def participant(self, name):
         return create_participant(self.user, self.benefit_plan, name)
 
-    def evaluate(self, beneficiary, minimum=Decimal("80"), completed_only=False):
+    def evaluate(self, beneficiary, completed_only=False, disqualification_percentage=None):
         return evaluate_attendance(
-            [beneficiary.id], self.benefit_plan, minimum, completed_only,
+            [beneficiary.id], self.benefit_plan, completed_only, disqualification_percentage,
         )[str(beneficiary.id)]
+
+    def set_minimum(self, module, percentage):
+        module.minimum_attendance_percentage = Decimal(percentage)
+        module.save(user=self.user)
 
     def test_every_module_meeting_the_minimum_is_eligible(self):
         beneficiary = self.participant('Full')
@@ -80,7 +84,7 @@ class EvaluateAttendanceTest(TestCase):
             for person in people:
                 attend(self.user, person, self.training, 15)
             with CaptureQueriesContext(connection) as captured:
-                evaluate_attendance([person.id for person in people], self.benefit_plan, Decimal("80"), False)
+                evaluate_attendance([person.id for person in people], self.benefit_plan, False)
             return len(captured)
 
         self.assertEqual(queries(2, 'Few'), queries(6, 'Many'))
@@ -138,15 +142,40 @@ class EvaluateAttendanceTest(TestCase):
         short = self.participant('IndependentShort')
         attend(self.user, full, self.training, 15)
         attend(self.user, short, self.training, 3)
-        results = evaluate_attendance([full.id, short.id], self.benefit_plan, Decimal("80"), False)
+        results = evaluate_attendance([full.id, short.id], self.benefit_plan, False)
         self.assertTrue(results[str(full.id)].eligible)
         self.assertEqual(len(results[str(short.id)].shortfalls), 2)
 
     def test_the_minimum_is_inclusive_and_shown_without_trailing_zeros(self):
         beneficiary = self.participant('Fraction')
         attend(self.user, beneficiary, self.training, [1, 2, 3] + list(range(6, 16)))
-        self.assertTrue(self.evaluate(beneficiary, minimum=Decimal("60")).eligible)
+        self.set_minimum(self.module_a, "60")
+        self.addCleanup(self.set_minimum, self.module_a, "80")
+        self.assertTrue(self.evaluate(beneficiary).eligible)
+        self.set_minimum(self.module_a, "62.50")
         self.assertEqual(
-            self.evaluate(beneficiary, minimum=Decimal("62.50")).reason,
+            self.evaluate(beneficiary).reason,
             "module 'Attendance module A': attended 3 of 5 topics (60.0%), below 62.5%",
         )
+
+    def test_each_module_has_its_own_minimum(self):
+        beneficiary = self.participant('PerModule')
+        # 4 of module A's 5 topics (80%) and 9 of module B's 10 (90%).
+        attend(self.user, beneficiary, self.training, list(range(1, 5)) + list(range(6, 15)))
+        self.assertTrue(self.evaluate(beneficiary).eligible)
+        self.set_minimum(self.module_b, "95")
+        self.addCleanup(self.set_minimum, self.module_b, "80")
+        self.assertEqual(self.evaluate(beneficiary).reason,
+                         "module 'Attendance module B': attended 9 of 10 topics (90.0%), below 95%")
+
+    def test_a_disqualifying_programme_raises_a_lower_module_minimum(self):
+        beneficiary = self.participant('Disqualifying')
+        # All of module A and 9 of module B's 10 topics (90%); both minimums are 80.
+        attend(self.user, beneficiary, self.training, 14)
+        self.assertTrue(self.evaluate(beneficiary, disqualification_percentage=Decimal("90")).eligible)
+        self.assertEqual(
+            self.evaluate(beneficiary, disqualification_percentage=Decimal("95")).reason,
+            "module 'Attendance module B': attended 9 of 10 topics (90.0%), below 95%")
+        self.set_minimum(self.module_b, "100")
+        self.addCleanup(self.set_minimum, self.module_b, "80")
+        self.assertIn("below 100%", self.evaluate(beneficiary, disqualification_percentage=Decimal("90")).reason)

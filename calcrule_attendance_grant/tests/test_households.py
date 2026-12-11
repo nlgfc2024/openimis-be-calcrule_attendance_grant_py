@@ -28,7 +28,7 @@ RMEP_GRANT = {
 @patch.object(PayrollConfig, "group_benefit_payee", "PRIMARY_WORKER", create=True)
 class HouseholdGrantTest(AttendanceGrantRunMixin, TestCase):
     """UPG and RMEP are GROUP programmes paid to each household's primary worker."""
-    default_rule = {"grant_component": "cash", "grant_amount_source": "beneficiary_json"}
+    default_rule = {"grant_component": "cash"}
 
     @classmethod
     def setUpTestData(cls):

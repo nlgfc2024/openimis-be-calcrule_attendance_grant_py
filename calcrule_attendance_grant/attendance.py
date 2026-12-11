@@ -5,7 +5,9 @@ has one column per topic. For each module of the beneficiary's training
 
     ticked topics of the module / topics of the module * 100
 
-must reach the plan's minimum. Modules are evaluated independently: topics attended
+must reach the module's own minimum (its minimum_attendance_percentage), and never less
+than the programme's training disqualification percentage, if it has one. Modules are
+evaluated independently: topics attended
 in one module never compensate for topics missed in another. The per-module figures
 come from the project module's shared helper, so the payroll agrees with the
 attendance grid. If a beneficiary has several trainings of the programme, each
@@ -15,6 +17,7 @@ Attendance is read from the beneficiary's own enrollments: the household's for a
 GROUP programme (its primary worker attends), the individual's for an INDIVIDUAL one.
 """
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from project_social_protection.models import (
     BeneficiaryProjectEnrollment,
@@ -31,6 +34,9 @@ except ImportError:  # pragma: no cover - depends on the installed project modul
     def training_module_completion_for(enrollments):
         return {enrollment.pk: training_module_completion(enrollment) for enrollment in enrollments}
 
+# For modules from a project module without a per-module minimum.
+DEFAULT_MINIMUM_ATTENDANCE_PERCENTAGE = Decimal("80")
+
 # Project.project_type of a training.
 TRAINING_PROJECT_TYPE = "TRAINING"
 GROUP_BENEFIT_PLAN = "GROUP"
@@ -41,14 +47,16 @@ class ModuleCompletion:
     module_name: str
     ticked_topics: int
     total_topics: int
+    minimum_percentage: Decimal = DEFAULT_MINIMUM_ATTENDANCE_PERCENTAGE
 
     @property
     def percentage(self):
         return self.ticked_topics * 100 / self.total_topics
 
-    def meets(self, minimum_percentage):
+    @property
+    def meets_minimum(self):
         # Compare whole numbers so a boundary value is never lost to rounding.
-        return self.ticked_topics * 100 >= minimum_percentage * self.total_topics
+        return self.ticked_topics * 100 >= self.minimum_percentage * self.total_topics
 
     def beats(self, other):
         return self.ticked_topics * other.total_topics > other.ticked_topics * self.total_topics
@@ -71,7 +79,7 @@ class BeneficiaryAttendance:
         return "; ".join(self.shortfalls)
 
 
-def evaluate_attendance(beneficiary_ids, benefit_plan, minimum_percentage, completed_only):
+def evaluate_attendance(beneficiary_ids, benefit_plan, completed_only, disqualification_percentage=None):
     """Return {str(beneficiary_id): BeneficiaryAttendance}.
 
     ``beneficiary_ids`` are Beneficiary IDs for an INDIVIDUAL programme and
@@ -105,6 +113,7 @@ def evaluate_attendance(beneficiary_ids, benefit_plan, minimum_percentage, compl
                 module_name=row["module"]["name"],
                 ticked_topics=row["ticked_topics"],
                 total_topics=row["total_topics"],
+                minimum_percentage=_module_minimum(row["module"], disqualification_percentage),
             )
             module_id = str(row["module"]["id"])
             best = result.modules.get(module_id)
@@ -121,14 +130,23 @@ def evaluate_attendance(beneficiary_ids, benefit_plan, minimum_percentage, compl
                 result.shortfalls.append(f"not enrolled in a {training_kind} of the programme")
             continue
         for completion in result.modules.values():
-            if not completion.meets(minimum_percentage):
+            if not completion.meets_minimum:
                 result.shortfalls.append(
                     "module '%s': attended %s of %s topics (%.1f%%), below %s%%" % (
                         completion.module_name, completion.ticked_topics, completion.total_topics,
-                        completion.percentage, _format_percentage(minimum_percentage),
+                        completion.percentage, _format_percentage(completion.minimum_percentage),
                     )
                 )
     return results
+
+
+def _module_minimum(module, disqualification_percentage):
+    """The module's minimum, raised to the programme's disqualification percentage."""
+    minimum = module.get("minimum_attendance_percentage")
+    minimum = DEFAULT_MINIMUM_ATTENDANCE_PERCENTAGE if minimum is None else Decimal(str(minimum))
+    if disqualification_percentage is not None and disqualification_percentage > minimum:
+        return disqualification_percentage
+    return minimum
 
 
 def _format_percentage(value):
