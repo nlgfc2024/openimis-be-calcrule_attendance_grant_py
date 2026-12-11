@@ -424,13 +424,10 @@ class TrancheTwoTest(AttendanceGrantRunMixin, TestCase):
         self.assertEqual(benefit.amount, Decimal("400.00"))
         self.assertEqual(benefit.json_ext["attendance_grant"]["tranche_percentage"], 40.0)
 
-    def test_a_tranche_two_percentage_an_older_form_stored_must_be_the_rest(self):
+    def test_a_percentage_an_older_form_stored_on_a_tranche_two_plan_is_ignored(self):
         self.pay_tranche_one()
         self.assess(self.mixed, utilization_percentage=80, **self.ASSESSED)
-        with self.assertRaises(AttendanceGrantConfigurationError) as ctx:
-            self.run_payroll(self.tranche_two(tranche_percentage="50"))
-        self.assertIn("the plan stores tranche_percentage 50, but the rule now uses 30", ctx.exception.messages[0])
-        payroll, _ = self.run_tranche_two(tranche_percentage="30")
+        payroll, _ = self.run_tranche_two(tranche_percentage="50")
         self.assertEqual(self.benefits(payroll).get().amount, Decimal("300.00"))
 
     def test_tranche_one_must_be_reconciled_in_every_part(self):

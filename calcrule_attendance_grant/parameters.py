@@ -11,7 +11,6 @@ from decimal import Decimal, InvalidOperation
 
 from calcrule_attendance_grant.exceptions import AttendanceGrantConfigurationError
 from calcrule_attendance_grant.grants import GRANT_COMPONENT_IN_KIND, GRANT_COMPONENTS, IN_KIND_TYPES
-from calcrule_attendance_grant.legacy_settings import CLEAR_HINT, legacy_conflicts, programme_training_modules
 from calcrule_attendance_grant.programme import ProgrammeSettings
 from calcrule_attendance_grant.programme_config import (  # noqa: F401 - re-exported for callers
     DEFAULT_MINIMUM_UTILIZATION_PERCENTAGE,
@@ -105,17 +104,6 @@ class GrantParameters:
         if component == GRANT_COMPONENT_IN_KIND and programme.allowed_grant_types and not any(
                 grant_type in programme.allowed_grant_types for grant_type in IN_KIND_TYPES):
             errors.append("an in_kind plan needs a programme that allows EQUIPMENT or SERVICE")
-
-        # A plan saved by an older form may still store settings that now come from
-        # the programme and its training modules; it must not be paid on other terms.
-        if settings:
-            conflicts = legacy_conflicts(
-                rule, tranche, getattr(payment_plan.benefit_plan, "code", None), settings,
-                lambda: programme_training_modules(payment_plan.benefit_plan,
-                                                   programme.training_disqualification_percentage),
-            )
-            if conflicts:
-                errors.extend([*conflicts, CLEAR_HINT])
 
         if errors:
             raise AttendanceGrantConfigurationError(

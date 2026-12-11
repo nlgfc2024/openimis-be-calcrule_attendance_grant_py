@@ -194,34 +194,9 @@ The form also shows the plan's tranche percentage, read-only and not stored: the
 programme's `tranche_one_percentage` for tranche one and the rest for tranche two.
 The form's formulas use the calculation frontend's `PARAMS.<name>` variables and its
 `computed` input type, so the frontend must use the calculation module that supports
-them.
-
-#### Settings older forms stored on a plan
-
-Older forms stored `grant_amount_source`, `tranche_percentage`,
-`minimum_attendance_percentage`, `utilization_measure` and
-`minimum_utilization_percentage` on each plan, and the form keeps them when a plan is
-saved again. The rule no longer reads them, but it compares them, with the old
-meaning, to the settings it now uses: a blank `tranche_percentage` meant 70 for
-tranche one and the rest for tranche two, a blank `minimum_utilization_percentage`
-meant 80, and each tranche read only its own settings. A plan whose stored value
-differs (for example a minimum attendance of 90 while a module of the programme now
-applies 80) cannot be calculated, and the error lists each difference, so no
-payroll is paid on other terms without notice.
-
-Before the first payroll after upgrading, list those plans:
-
-```
-python manage.py attendance_grant_plan_settings [--plan CODE ...]
-```
-
-For each plan that stores old settings it prints them and whether they match. Then
-either set the programme settings and training module minimums to match, or, once
-they are right, remove the old values (recorded in the plans' history):
-
-```
-python manage.py attendance_grant_plan_settings --clear --username <user> [--plan CODE ...]
-```
+them. Keys older forms stored on a plan (`grant_amount_source`, `tranche_percentage`,
+`minimum_attendance_percentage`, `utilization_measure`,
+`minimum_utilization_percentage`) are ignored.
 
 ### Module configuration
 

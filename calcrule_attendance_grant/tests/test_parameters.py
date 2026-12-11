@@ -69,52 +69,10 @@ class GrantParametersTest(ProgrammeSettingsMixin, SimpleTestCase):
         with patch.dict(CalcruleAttendanceGrantConfig.programmes, {"UPG": settings}):
             self.assertEqual(self.parse().tranche_percentage, Decimal("60"))
 
-    def modules(self, *modules):
-        patcher = patch("calcrule_attendance_grant.parameters.programme_training_modules",
-                        return_value=list(modules))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_old_plan_values_that_match_the_settings_are_accepted(self):
-        self.modules(("Business", Decimal("80")), ("Marketing", Decimal("80")))
-        # A blank tranche percentage meant 70; tranche one reads no utilization settings.
-        params = self.parse(grant_amount_source="payment_plan", tranche_percentage="",
-                            minimum_attendance_percentage="80", utilization_measure="yes_no")
+    def test_values_older_forms_stored_on_the_plan_are_ignored(self):
+        params = self.parse(grant_amount_source="beneficiary_json", tranche_percentage="30",
+                            minimum_attendance_percentage="90", utilization_measure="yes_no")
         self.assertEqual((params.grant_amount_source, params.tranche_percentage), ("payment_plan", Decimal("70")))
-
-    def test_old_plan_values_that_differ_from_the_settings_are_refused(self):
-        self.modules(("Business", Decimal("80")), ("Marketing", Decimal("90")))
-        message = self.assert_configuration_error(
-            "the plan stores grant_amount_source beneficiary_json, but the rule now uses payment_plan "
-            "from programme UPG's settings",
-            rule=self.rule(grant_amount_source="beneficiary_json", tranche_percentage="60",
-                           minimum_attendance_percentage="90"),
-        )
-        self.assertIn("the plan stores tranche_percentage 60, but the rule now uses 70", message)
-        self.assertIn("the plan stores minimum_attendance_percentage 90, but the rule now uses 80 "
-                      "from training module 'Business'", message)
-        self.assertNotIn("'Marketing'", message)
-        self.assertIn("manage.py attendance_grant_plan_settings --clear", message)
-
-    def test_a_blank_tranche_percentage_meant_70_on_tranche_one(self):
-        settings = ProgrammeGrantSettings(grant_amount_source="payment_plan", tranche_one_percentage=Decimal("60"))
-        with patch.dict(CalcruleAttendanceGrantConfig.programmes, {"UPG": settings}):
-            self.assert_configuration_error("the plan stores tranche_percentage 70, but the rule now uses 60",
-                                            rule=self.rule(tranche_percentage=""))
-
-    def test_old_tranche_two_values_are_compared_with_the_programme_settings(self):
-        self.assert_configuration_error(
-            "the plan stores utilization_measure yes_no, but the rule now uses percentage",
-            rule=self.rule(tranche="2", utilization_measure="yes_no", minimum_utilization_percentage=""),
-        )
-        self.assert_configuration_error(
-            "the plan stores minimum_utilization_percentage 90, but the rule now uses 80",
-            rule=self.rule(tranche="2", minimum_utilization_percentage="90"),
-        )
-        # A blank percentage meant the rest of the grant, and tranche two checked no attendance.
-        params = self.parse(tranche="2", tranche_percentage="", utilization_measure="percentage",
-                            minimum_utilization_percentage="", minimum_attendance_percentage="95")
-        self.assertEqual(params.tranche, 2)
 
     def test_a_programme_without_settings_is_a_configuration_error(self):
         self.assert_configuration_error(
